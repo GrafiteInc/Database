@@ -2,7 +2,9 @@
 
 namespace Grafite\Database;
 
+use InvalidArgumentException;
 use Grafite\Database\Tree\TreeQuery;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Support\ServiceProvider;
@@ -66,13 +68,18 @@ class GrafiteDatabaseProvider extends ServiceProvider
         });
 
         /*
-        | Swap a huge "WHERE ... IN (...)" for a join against an in-memory
-        | temporary table. Past a few thousand ids MySQL tends to abandon the
-        | index on the IN clause and fall back to a scan; joining an indexed
-        | Memory table keeps the lookup linear. Small sets keep using whereIn,
-        | which is faster for them and avoids the temp-table overhead.
+        | Swap a huge "WHERE ... IN (...)" for a join against a JSON_TABLE
+        | derived table built from a single bound JSON array. Past a few
+        | thousand ids MySQL tends to abandon the index on the IN clause and
+        | fall back to a scan; driving the join from the derived rows gives an
+        | eq_ref lookup per id on the indexed column, so the cost stays linear.
+        | Small sets keep using whereIn, which is faster for them.
         |
-        | Note: MySQL only (ENGINE=Memory) and intended for integer keys.
+        | Nothing is created on the server: no temporary table, no state left
+        | on the connection, and no query runs until the builder executes, so
+        | it is safe on persistent (Octane / queue worker) connections.
+        |
+        | Note: needs JSON_TABLE (MySQL 8.0.4+, MariaDB 10.6+) and integer keys.
         */
         Builder::macro('whereInLarge', function ($column, $ids, int $threshold = 1000) {
             /** @var Builder $this */
@@ -85,26 +92,40 @@ class GrafiteDatabaseProvider extends ServiceProvider
                 return $this->whereIn($column, $ids->all());
             }
 
-            $connection = $this->getConnection();
-            $tempTable = 'grafite_temp_ids_' . Str::random(16);
+            $ids = $ids->map(function ($id) {
+                $int = filter_var($id, FILTER_VALIDATE_INT);
 
-            $connection->statement(
-                "CREATE TEMPORARY TABLE `{$tempTable}` (id BIGINT PRIMARY KEY) ENGINE=Memory"
-            );
+                if ($int === false) {
+                    throw new InvalidArgumentException('whereInLarge only supports integer ids, got [' . var_export($id, true) . '].');
+                }
 
-            $ids->chunk(1000)->each(function ($chunk) use ($connection, $tempTable) {
-                $connection->table($tempTable)->insert(
-                    $chunk->map(fn ($id) => ['id' => $id])->all()
-                );
+                return $int;
             });
 
+            $query = $this->getQuery();
+
+            // Deterministic per builder, and distinct if the macro is used twice.
+            $alias = 'grafite_in_ids_' . count($query->joins ?? []);
+            $wrappedAlias = $query->getGrammar()->wrapTable($alias);
+
+            if (! Str::contains($column, '.')) {
+                $column = $this->qualifyColumn($column);
+            }
+
             // Qualify the base table's columns so the join doesn't leak the
-            // temp table's id into the results when no select was set.
-            if (empty($this->getQuery()->columns)) {
+            // derived table's column into the results when no select was set.
+            if (empty($query->columns)) {
                 $this->select($this->getModel()->getTable() . '.*');
             }
 
-            return $this->join($tempTable, $column, '=', "{$tempTable}.id");
+            $query->addBinding($ids->toJson(), 'join');
+
+            return $this->join(
+                new Expression("json_table(?, '$[*]' columns (grafite_id bigint path '$')) as {$wrappedAlias}"),
+                $column,
+                '=',
+                "{$alias}.grafite_id"
+            );
         });
 
         /*
