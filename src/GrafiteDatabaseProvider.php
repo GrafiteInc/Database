@@ -41,26 +41,75 @@ class GrafiteDatabaseProvider extends ServiceProvider
         | Builder Macros
         |--------------------------------------------------------------------------
         */
-        Builder::macro('whereLike', function ($attributes, string $searchTerm) {
-            $this->where(function (Builder $query) use ($attributes, $searchTerm) {
-                foreach (Arr::wrap($attributes) as $attribute) {
-                    $query->when(
-                        Str::contains($attribute, '.'),
-                        function (Builder $query) use ($attribute, $searchTerm) {
-                            [$relationName, $relationAttribute] = explode('.', $attribute);
+        /*
+        | Search one or more columns for a term. Matches on the model's own
+        | columns and on "relation.column" attributes are ORed together, and
+        | the whole search is wrapped in a single group.
+        |
+        |   Post::whereLike(['title', 'author.name'], $term);                 // contains
+        |   Post::whereLike(['title', 'author.name'], $term, 'prefix');
+        |   Post::whereLike(['title', 'body'], $term, SearchMode::FullText, ['mode' => 'boolean']);
+        |
+        | Modes:
+        |  - contains (default): LIKE '%term%'. Matches anywhere, but the
+        |    leading wildcard rules out an index, so every row gets scanned.
+        |    Use it as a fallback for small tables.
+        |  - prefix: LIKE 'term%'. Can range-scan an ordinary index on the column.
+        |  - fulltext: MATCH ... AGAINST. Local columns go into one MATCH, and
+        |    so do the columns of each relation, so MySQL needs a FULLTEXT index
+        |    on exactly that column list. $options goes to whereFullText
+        |    (e.g. ['mode' => 'boolean'] or ['expanded' => true]). Not
+        |    supported on SQLite.
+        |
+        | In the LIKE modes, %, _ and ! in the term are escaped (ESCAPE '!') so
+        | user input matches literally. Attributes of the same relation share
+        | one EXISTS subquery.
+        */
+        Builder::macro('whereLike', function ($attributes, string $searchTerm, SearchMode|string $mode = SearchMode::Contains, array $options = []) {
+            /** @var Builder $this */
+            $mode = SearchMode::resolve($mode);
 
-                            $query->orWhereHas($relationName, function (Builder $query) use ($relationAttribute, $searchTerm) {
-                                $query->where($relationAttribute, 'LIKE', "%{$searchTerm}%");
-                            });
-                        },
-                        function (Builder $query) use ($attribute, $searchTerm) {
-                            $query->orWhere($attribute, 'LIKE', "%{$searchTerm}%");
-                        }
+            $columns = [];
+            $relations = [];
+
+            foreach (Arr::wrap($attributes) as $attribute) {
+                if (Str::contains($attribute, '.')) {
+                    [$relationName, $relationAttribute] = explode('.', $attribute);
+                    $relations[$relationName][] = $relationAttribute;
+                } else {
+                    $columns[] = $attribute;
+                }
+            }
+
+            $match = function (Builder $query, array $columns) use ($mode, $searchTerm, $options) {
+                if (! $mode->usesLike()) {
+                    return $query->orWhereFullText($columns, $searchTerm, $options);
+                }
+
+                $grammar = $query->getQuery()->getGrammar();
+                $pattern = $mode->pattern($searchTerm);
+
+                foreach ($columns as $column) {
+                    $query->orWhereRaw(
+                        $grammar->wrap($column) . " like ? escape '" . SearchMode::ESCAPE . "'",
+                        [$pattern]
                     );
                 }
-            });
 
-            return $this;
+                return $query;
+            };
+
+            return $this->where(function (Builder $query) use ($columns, $relations, $match) {
+                if (! empty($columns)) {
+                    $match($query, $columns);
+                }
+
+                foreach ($relations as $relationName => $relationColumns) {
+                    $query->orWhereHas($relationName, function (Builder $query) use ($relationColumns, $match) {
+                        $query->where(fn (Builder $query) => $match($query, $relationColumns));
+                    });
+                }
+            });
         });
 
         Builder::macro('whereJsonSearch', function (string $attribute, string $searchTerm) {
