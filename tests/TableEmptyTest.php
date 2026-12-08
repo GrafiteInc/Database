@@ -5,6 +5,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class TableEmptyTest extends TestCase
 {
@@ -162,6 +163,30 @@ class TableEmptyTest extends TestCase
 
         $this->artisan('db:table-empty logs --column=created_at --days=abc')
             ->expectsOutput('The --days option must be an integer of 0 or more.')
+            ->assertExitCode(1);
+
+        $this->assertSame(3, DB::table('logs')->count());
+    }
+
+    #[DataProvider('invalidIdentifiers')]
+    public function testRejectsInvalidTable(string $table)
+    {
+        $this->seedLogs(3, 0);
+
+        $this->artisan('db:table-empty', ['table' => $table])
+            ->expectsOutputToContain('Invalid table name')
+            ->assertExitCode(1);
+
+        $this->assertSame(3, DB::table('logs')->count());
+    }
+
+    #[DataProvider('invalidIdentifiers')]
+    public function testRejectsInvalidColumn(string $column)
+    {
+        $this->seedLogs(3, 0);
+
+        $this->artisan('db:table-empty', ['table' => 'logs', '--column' => $column, '--days' => 30])
+            ->expectsOutputToContain('Invalid column name')
             ->assertExitCode(1);
 
         $this->assertSame(3, DB::table('logs')->count());

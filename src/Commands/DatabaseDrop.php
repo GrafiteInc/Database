@@ -4,9 +4,12 @@ namespace Grafite\Database\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Grafite\Database\Commands\Concerns\ValidatesIdentifiers;
 
 class DatabaseDrop extends Command
 {
+    use ValidatesIdentifiers;
+
     /**
      * The name and signature of the console command.
      *
@@ -34,11 +37,16 @@ class DatabaseDrop extends Command
     /**
      * Execute the console command.
      *
-     * @return mixed
+     * @return int
      */
     public function handle()
     {
         $name = $this->argument('name');
+
+        if (! $this->isValidIdentifier($name)) {
+            return $this->rejectIdentifier('database name', $name);
+        }
+
         $sql = "DROP DATABASE `{$name}`";
         $response = 'Database: '.$name.' drop has been cancelled';
 
@@ -48,5 +56,7 @@ class DatabaseDrop extends Command
         }
 
         $this->info($response);
+
+        return self::SUCCESS;
     }
 }

@@ -4,9 +4,12 @@ namespace Grafite\Database\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Grafite\Database\Commands\Concerns\ValidatesIdentifiers;
 
 class TableOptimize extends Command
 {
+    use ValidatesIdentifiers;
+
     /**
      * The name and signature of the console command.
      *
@@ -34,16 +37,22 @@ class TableOptimize extends Command
     /**
      * Execute the console command.
      *
-     * @return mixed
+     * @return int
      */
     public function handle()
     {
         $table = $this->argument('table');
+
+        if (! $this->isValidIdentifier($table)) {
+            return $this->rejectIdentifier('table name', $table);
+        }
 
         $sql = "OPTIMIZE table `{$table}`";
 
         DB::unprepared($sql);
 
         $this->info("Table: $table has been optimized");
+
+        return self::SUCCESS;
     }
 }

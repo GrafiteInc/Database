@@ -5,9 +5,12 @@ namespace Grafite\Database\Commands;
 use Illuminate\Support\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Grafite\Database\Commands\Concerns\ValidatesIdentifiers;
 
 class TableEmpty extends Command
 {
+    use ValidatesIdentifiers;
+
     /**
      * The name and signature of the console command.
      *
@@ -36,6 +39,14 @@ class TableEmpty extends Command
         $column = $this->option('column') ?? 'failed_at';
         $days = $this->option('days');
         $batch = filter_var($this->option('batch'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if (! $this->isValidIdentifier($table)) {
+            return $this->rejectIdentifier('table name', $table);
+        }
+
+        if (! $this->isValidIdentifier($column)) {
+            return $this->rejectIdentifier('column name', $column);
+        }
 
         if ($batch === false) {
             $this->error('The --batch option must be an integer greater than 0.');

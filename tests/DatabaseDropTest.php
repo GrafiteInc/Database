@@ -1,7 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Artisan;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class DatabaseDropTest extends TestCase
 {
@@ -14,5 +14,16 @@ class DatabaseDropTest extends TestCase
         $this->artisan('db:drop tester')
             ->expectsConfirmation('Are you sure you want to drop database: tester?', 'yes')
             ->assertExitCode(0);
+    }
+
+    #[DataProvider('invalidIdentifiers')]
+    public function testRejectsInvalidNameWithoutPrompting(string $name)
+    {
+        DB::shouldReceive('unprepared')->never();
+
+        // No expectsConfirmation: an unexpected prompt fails the test.
+        $this->artisan('db:drop', ['name' => $name])
+            ->expectsOutputToContain('Invalid database name')
+            ->assertExitCode(1);
     }
 }
