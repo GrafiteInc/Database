@@ -3,6 +3,18 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 ----
 
+## [v2.13.0] - 2026-12-08
+
+### Fix
+- validate SQL identifiers before use
+- bind whereJsonSearch term and validate attribute
+- use JSON_TABLE for whereInLarge
+
+### Feature
+- add batched deletes and validate options
+- add search modes to whereLike
+- stream dump transfers and use mysql client for restore
+
 ## [v2.12.0] - 2026-11-16
 
 ### Fix(table-empty)
