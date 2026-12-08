@@ -52,8 +52,7 @@ class DatabaseBackup extends Command
             $date = Carbon::now()->format('d-M-Y');
             $archivedBackup = "{$backupStoragePath}/{$backupName}-{$date}.sql";
 
-            $contents = File::get($backupPath);
-            File::put($archivedBackup, $contents);
+            File::copy($backupPath, $archivedBackup);
 
             $this->info('Old backup copied');
         }

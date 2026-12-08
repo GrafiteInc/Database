@@ -20,26 +20,60 @@ class DatabaseDownload extends Command
      *
      * @var string
      */
-    protected $description = 'Upload a db dump to a longer term storage.';
+    protected $description = 'Download a db dump from longer term storage.';
 
     /**
      * Execute the console command.
      *
-     * @return mixed
+     * @return int
      */
     public function handle()
     {
-        $backupPath = $this->argument('backup');
         $filename = $this->argument('filename');
 
         if (is_null(config('filesystems.disks.backup'))) {
-            $this->warning("You need to create a backup filesystem to download from.");
+            $this->error('You need to create a backup filesystem to download from.');
+
+            return self::FAILURE;
         }
 
         $backupStoragePath = config('backup.path', base_path('database/backups'));
-        $dbDumpContents = Storage::disk('backup')->get("backups/{$filename}");
-        File::put("{$backupStoragePath}/{$filename}", $dbDumpContents);
+
+        File::ensureDirectoryExists($backupStoragePath);
+
+        if (! static::streamFromBackupDisk("backups/{$filename}", "{$backupStoragePath}/{$filename}")) {
+            $this->error("Unable to download backups/{$filename} from backup storage.");
+
+            return self::FAILURE;
+        }
 
         $this->info('Your db dump has been downloaded.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Stream a file from the backup disk to a local path without
+     * loading its contents into memory.
+     */
+    public static function streamFromBackupDisk(string $remotePath, string $localPath): bool
+    {
+        $input = Storage::disk('backup')->readStream($remotePath);
+
+        if (! is_resource($input)) {
+            return false;
+        }
+
+        $output = fopen($localPath, 'w');
+
+        try {
+            return $output !== false && stream_copy_to_stream($input, $output) !== false;
+        } finally {
+            fclose($input);
+
+            if (is_resource($output)) {
+                fclose($output);
+            }
+        }
     }
 }
