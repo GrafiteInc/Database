@@ -112,8 +112,28 @@ class GrafiteDatabaseProvider extends ServiceProvider
             });
         });
 
+        /*
+        | Match rows whose JSON column contains the term as a string value
+        | anywhere in the document.
+        |
+        |   Post::whereJsonSearch('tags', 'laravel');
+        |   Post::whereJsonSearch('posts.meta', 'draft%');
+        |
+        | The term is bound, never interpolated. JSON_SEARCH treats % and _ in
+        | it as wildcards. The attribute must be a plain column or table.column
+        | name; anything else throws.
+        |
+        | Note: needs JSON_SEARCH (MySQL 5.7+, MariaDB 10.2+).
+        */
         Builder::macro('whereJsonSearch', function (string $attribute, string $searchTerm) {
-            return $this->whereRaw("JSON_SEARCH('$attribute', 'all', '$searchTerm')");
+            /** @var Builder $this */
+            if (! preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/', $attribute)) {
+                throw new InvalidArgumentException('whereJsonSearch expects a column name, got [' . $attribute . '].');
+            }
+
+            $column = $this->getQuery()->getGrammar()->wrap($attribute);
+
+            return $this->whereRaw("json_search({$column}, 'all', ?) is not null", [$searchTerm]);
         });
 
         /*
