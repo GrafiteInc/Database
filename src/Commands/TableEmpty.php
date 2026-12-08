@@ -13,44 +13,67 @@ class TableEmpty extends Command
      *
      * @var string
      */
-    protected $signature = 'db:table-empty {table} {--column=} {--days=}';
+    protected $signature = 'db:table-empty {table}
+        {--column=failed_at : Date column to compare against (should be indexed)}
+        {--days= : Delete rows older than this many days instead of truncating}
+        {--batch=1000 : Rows deleted per statement when --days is used}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Empty a table.';
-
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
+    protected $description = 'Empty a table, or delete rows older than --days in bounded batches (index the --column for best performance).';
 
     /**
      * Execute the console command.
      *
-     * @return mixed
+     * @return int
      */
     public function handle()
     {
         $table = $this->argument('table');
         $column = $this->option('column') ?? 'failed_at';
         $days = $this->option('days');
+        $batch = filter_var($this->option('batch'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
-        $sql = "truncate {$table}";
+        if ($batch === false) {
+            $this->error('The --batch option must be an integer greater than 0.');
 
-        if ($days) {
-            $sql = "delete from {$table} where {$column} <= '" . Carbon::now()->subDays($days) . "'";
+            return self::FAILURE;
         }
 
-        DB::unprepared($sql);
+        if ($days === null) {
+            DB::table($table)->truncate();
 
-        $this->info("Emptied the table: {$table}.");
+            $this->info("Emptied the table: {$table}.");
+
+            return self::SUCCESS;
+        }
+
+        $days = filter_var($days, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+
+        if ($days === false) {
+            $this->error('The --days option must be an integer of 0 or more.');
+
+            return self::FAILURE;
+        }
+
+        $cutoff = Carbon::now()->subDays($days);
+        $total = 0;
+
+        do {
+            $deleted = DB::table($table)
+                ->where($column, '<=', $cutoff)
+                ->orderBy($column)
+                ->limit($batch)
+                ->delete();
+
+            $total += $deleted;
+        } while ($deleted >= $batch);
+
+        $this->info("Deleted {$total} rows older than {$days} days from {$table}.");
+
+        return self::SUCCESS;
     }
 }
